@@ -31,6 +31,48 @@ def _cli_args(tmp_path: Path) -> list[str]:
     ]
 
 
+@pytest.mark.l1  # type: ignore[misc]
+@pytest.mark.cpu_test  # type: ignore[misc]
+@pytest.mark.parametrize("mode", [[], ["--cot"]])  # type: ignore[misc]
+def test_npu_missing_catalog_explains_preparation_before_running(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: list[str]
+) -> None:
+    (tmp_path / "prompt.txt").write_text("Recommend the next video.", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", _cli_args(tmp_path) + mode)
+
+    def unexpected_run(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("A missing catalog must not start inference or fall back to unconstrained Beam")
+
+    monkeypatch.setattr(example, "run", unexpected_run)
+    monkeypatch.setattr(example, "run_thinking", unexpected_run)
+    with pytest.raises(FileNotFoundError) as exc:
+        example.main()
+
+    message = str(exc.value)
+    assert str(tmp_path / "catalog.json") in message
+    assert "not bundled with the repository" in message
+    assert "examples/offline_inference/beam_search/README.md" in message
+    assert "tools/constraints/build_constraint_triples.py" in message
+    assert "--catalog" in message
+
+
+@pytest.mark.l1  # type: ignore[misc]
+@pytest.mark.cpu_test  # type: ignore[misc]
+@pytest.mark.parametrize("argument", ["--model", "--prompt"])  # type: ignore[misc]
+@pytest.mark.parametrize("mode", [[], ["--enable-thinking"]])  # type: ignore[misc]
+def test_missing_input_matching_catalog_reports_the_input(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, argument: str, mode: list[str]
+) -> None:
+    (tmp_path / "prompt.txt").write_text("Recommend the next video.", encoding="utf-8")
+    missing = tmp_path / "catalog.json"
+    argv = _cli_args(tmp_path) + mode
+    argv[argv.index(argument) + 1] = str(missing)
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(FileNotFoundError) as exc:
+        example.main()
+    assert exc.value.args == (missing,)
+
+
 @pytest.mark.parametrize(  # type: ignore[misc]
     "options,message",
     [
@@ -287,11 +329,11 @@ def test_npu_graph_example_requires_replay_only_for_decode(
 @pytest.mark.parametrize(  # type: ignore[misc]
     "backend,override,expected",
     [
-        ("cuda", None, "1"),
-        ("cuda", "", "1"),
+        ("cuda", None, None),
+        ("cuda", "", ""),
         ("cuda", "0", "0"),
-        ("npu", None, "0"),
-        ("npu", "1", "0"),
+        ("npu", None, None),
+        ("npu", "1", "1"),
     ],
 )
 def test_offline_example_selects_model_runner(
@@ -299,7 +341,7 @@ def test_offline_example_selects_model_runner(
     tmp_path: Path,
     backend: str,
     override: str | None,
-    expected: str,
+    expected: str | None,
 ) -> None:
     key = "VLLM_USE_V2_MODEL_RUNNER"
     monkeypatch.setenv(key, "0")
@@ -322,7 +364,7 @@ def test_offline_example_selects_model_runner(
 
     example.main()
 
-    assert os.environ[key] == expected
+    assert os.environ.get(key) == expected
 
 
 @pytest.mark.l1  # type: ignore[misc]
